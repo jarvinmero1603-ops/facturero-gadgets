@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gadgets Tech - Registro de Ventas</title>
+    <style>
+        :root { --primary: #009688; --dark: #333; --bg: #f0f2f5; }
+        body { font-family: 'Segoe UI', Arial, sans-serif; background-color: var(--bg); margin: 0; padding: 20px; color: var(--dark); }
+        
+        .controls { max-width: 850px; margin: 0 auto 20px auto; background: #fff; padding: 20px; border-radius: 12px; display: flex; gap: 12px; align-items: center; box-shadow: 0 4px 6px rgba(0,0,0,0.05); flex-wrap: wrap; }
+        select, input { padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; outline: none; }
+        .btn { padding: 12px 24px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.3s; text-transform: uppercase; }
+        .btn-add { background: var(--primary); color: white; }
+        .btn-save { background: #2196F3; color: white; margin-left: auto; }
+
+        .invoice-box { background: white; padding: 50px; max-width: 850px; margin: auto; border-radius: 8px; box-shadow: 0 0 20px rgba(0,0,0,0.1); min-height: 800px; }
+        .header { display: flex; justify-content: space-between; border-bottom: 3px solid var(--primary); padding-bottom: 25px; margin-bottom: 30px; }
+        .brand h1 { margin: 0; color: var(--primary); letter-spacing: 1px; }
+        .invoice-details { text-align: right; }
+        
+        .info-section { display: grid; grid-template-columns: 1fr 1fr; gap: 50px; margin-bottom: 40px; }
+        .info-box h3 { font-size: 13px; text-transform: uppercase; color: #888; margin-bottom: 10px; border-bottom: 1px solid #eee; }
+        .input-flat { border: none; border-bottom: 1px solid #eee; width: 100%; padding: 8px 0; font-size: 16px; margin-top: 5px; outline: none; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th { background: #f9f9f9; border-bottom: 2px solid #eee; padding: 15px; text-align: left; font-size: 13px; }
+        td { padding: 15px; border-bottom: 1px solid #eee; font-size: 15px; }
+        
+        .footer-section { margin-top: 50px; display: flex; justify-content: flex-end; }
+        .total-row { width: 250px; display: flex; justify-content: space-between; padding: 10px 0; font-size: 20px; font-weight: bold; color: var(--primary); border-top: 2px solid var(--primary); }
+    </style>
+</head>
+<body>
+
+<div class="controls">
+    <select id="selectProducto" style="flex-grow: 1;"></select>
+    <input type="number" id="inputCant" value="1" min="1" style="width: 80px;">
+    <select id="metodoPago">
+        <option value="Efectivo">Efectivo</option>
+        <option value="Transferencia">Transferencia</option>
+    </select>
+    <button class="btn btn-add" onclick="agregarArticulo()">AGREGAR</button>
+    <button class="btn btn-save" onclick="guardarVentaEnFirebase()">GUARDAR VENTA</button>
+</div>
+
+<div class="invoice-box" id="areaFactura">
+    <div class="header">
+        <div class="brand">
+            <h1>GADGETS TECH</h1>
+            <p>Manta, Ecuador<br>ID OPERACIÓN: <span id="idVentaText" style="font-weight: bold; color: var(--primary);">GENERANDO...</span></p>
+        </div>
+        <div class="invoice-details">
+            <h2 style="margin:0; color:#999;">REGISTRO</h2>
+            <p><strong>Nº Factura:</strong> <span id="numFactura">...</span><br>
+            <strong>Fecha:</strong> <span id="fechaActual"></span></p>
+        </div>
+    </div>
+
+    <div class="info-section">
+        <div class="info-box">
+            <h3>Cliente:</h3>
+            <input type="text" class="input-flat" id="clienteNombre" placeholder="Escriba el nombre del cliente">
+        </div>
+        <div class="info-box">
+            <h3>Detalles de Pago:</h3>
+            <p><strong>Método:</strong> <span id="displayMetodo">Efectivo</span></p>
+        </div>
+    </div>
+
+    <table id="tablaItems">
+        <thead>
+            <tr>
+                <th>Descripción</th>
+                <th>Cantidad</th>
+                <th>Precio Unit.</th>
+                <th>Subtotal</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+    <div class="footer-section">
+        <div class="total-row">
+            <span>TOTAL:</span>
+            <span id="granTotal">$0.00</span>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
+    import { getFirestore, collection, onSnapshot, doc, updateDoc, addDoc, serverTimestamp, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyC7hxH7Rgr3d4UMRw74KPAP0Ui2aCQk5vo",
+        authDomain: "factureroaudifonos.firebaseapp.com",
+        projectId: "factureroaudifonos",
+        storageBucket: "factureroaudifonos.firebasestorage.app",
+        messagingSenderId: "614902319069",
+        appId: "1:614902319069:web:23a45dd738207cdb5d9834"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    let productosDB = [];
+    let carrito = [];
+    let numFacturaActual = 1;
+    let idVentaGenerado = "";
+
+    function generarIDVenta() {
+        const caracteres = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let res = 'GT-';
+        for (let i = 0; i < 5; i++) res += caracteres.charAt(Math.floor(Math.random() * caracteres.length));
+        return res;
+    }
+
+    async function cargarDatosIniciales() {
+        idVentaGenerado = generarIDVenta();
+        document.getElementById('idVentaText').innerText = idVentaGenerado;
+        document.getElementById('fechaActual').innerText = new Date().toLocaleDateString();
+
+        const docRef = doc(db, "Configuracion", "contador");
+        const snap = await getDoc(docRef);
+        let ultimo = 0;
+        if (snap.exists()) {
+            ultimo = parseInt(snap.data().ultimoNumero) || 0;
+        }
+        numFacturaActual = ultimo + 1;
+        document.getElementById('numFactura').innerText = numFacturaActual.toString().padStart(4, '0');
+    }
+
+    onSnapshot(collection(db, "Productos"), (snap) => {
+        const select = document.getElementById('selectProducto');
+        select.innerHTML = '';
+        productosDB = [];
+        snap.forEach(d => {
+            const data = d.data();
+            let stockReal = parseInt(data.stock) || 0;
+            productosDB.push({id: d.id, ...data, stock: stockReal});
+            let opt = document.createElement('option');
+            opt.value = d.id;
+            opt.text = `${data.nombre} (Stock: ${stockReal})`; 
+            select.add(opt);
+        });
+    });
+
+    cargarDatosIniciales();
+
+    window.agregarArticulo = () => {
+        const id = document.getElementById('selectProducto').value;
+        const cant = parseInt(document.getElementById('inputCant').value);
+        const p = productosDB.find(x => x.id === id);
+
+        if(!p || isNaN(cant) || cant <= 0) return alert("Cantidad no válida");
+        if(cant > p.stock) return alert("No hay suficiente stock de este producto");
+
+        const subtotal = p.precio_venta * cant;
+        const gananciaItem = (p.precio_venta - p.precio_compra) * cant;
+
+        carrito.push({ 
+            id: p.id,
+            nombre: p.nombre, 
+            cantidad: cant, 
+            precio_unit: p.precio_venta, 
+            subtotal: subtotal,
+            ganancia: gananciaItem
+        });
+
+        actualizarTabla();
+    };
+
+    function actualizarTabla() {
+        const tbody = document.querySelector('#tablaItems tbody');
+        tbody.innerHTML = '';
+        let total = 0;
+        
+        carrito.forEach(item => {
+            tbody.innerHTML += `<tr>
+                <td>${item.nombre}</td>
+                <td>${item.cantidad}</td>
+                <td>$${item.precio_unit.toFixed(2)}</td>
+                <td>$${item.subtotal.toFixed(2)}</td>
+            </tr>`;
+            total += item.subtotal;
+        });
+
+        document.getElementById('granTotal').innerText = `$${total.toFixed(2)}`;
+        document.getElementById('displayMetodo').innerText = document.getElementById('metodoPago').value;
+    }
+
+    window.guardarVentaEnFirebase = async () => {
+        const cliente = document.getElementById('clienteNombre').value;
+        if(!cliente || carrito.length === 0) return alert("Agregue productos y el nombre del cliente");
+
+        try {
+            const totalVenta = carrito.reduce((acc, item) => acc + item.subtotal, 0);
+            const totalGanancia = carrito.reduce((acc, item) => acc + item.ganancia, 0);
+
+            // 1. GUARDAR UN SOLO DOCUMENTO PARA TODA LA VENTA
+            await addDoc(collection(db, "Ventas"), {
+                idVenta: idVentaGenerado,
+                facturaNro: numFacturaActual,
+                cliente: cliente,
+                productos: carrito, // Aquí van todos los productos juntos
+                total: totalVenta,
+                gananciaTotal: totalGanancia,
+                metodoPago: document.getElementById('metodoPago').value,
+                fecha: serverTimestamp()
+            });
+
+            // 2. ACTUALIZAR STOCK DE CADA PRODUCTO
+            for (const item of carrito) {
+                const prodRef = doc(db, "Productos", item.id);
+                const prodSnap = await getDoc(prodRef);
+                const stockActual = prodSnap.data().stock;
+                await updateDoc(prodRef, { stock: stockActual - item.cantidad });
+            }
+
+            // 3. ACTUALIZAR CONTADOR
+            await updateDoc(doc(db, "Configuracion", "contador"), { ultimoNumero: numFacturaActual });
+
+            alert("Venta guardada con éxito (ID: " + idVentaGenerado + ")");
+            location.reload();
+        } catch (e) {
+            console.error(e);
+            alert("Error al guardar la venta");
+        }
+    };
+</script>
+</body>
+</html>
